@@ -135,11 +135,27 @@ if (mode === 'development') {
 
 // Fungsi utama untuk memproses pesan
 async function processMessage(sock, messageInfo) {
-  const { remoteJid, isGroup, message, sender, senderLid, pushName, fullText, prefix, command } =
+  const { remoteJid, isGroup, message, sender, senderLid, pushName, fullText, prefix, command, fromMe } =
     messageInfo;
 
-  const isPremiumUsers = isPremiumUser(senderLid) || isPremiumUser(sender);
-  const isOwnerUsers = isOwner(senderLid) || isOwner(sender);
+  const key = message?.key || {};
+  const altJids = [senderLid, sender, key.participantAlt, key.remoteJidAlt].filter(Boolean);
+
+  let isPremiumUsers = altJids.some((id) => isPremiumUser(id));
+  let isOwnerUsers = Boolean(fromMe) || altJids.some((id) => isOwner(id));
+
+  if (!isOwnerUsers && senderLid?.endsWith('@lid')) {
+    try {
+      const pn = await sock?.signalRepository?.lidMapping?.getPNForLID?.(senderLid);
+      if (pn) {
+        const cleanPn = pn.replace(/:\d+(?=@)/, '');
+        if (isOwner(cleanPn)) isOwnerUsers = true;
+        if (!isPremiumUsers && isPremiumUser(cleanPn)) isPremiumUsers = true;
+      }
+    } catch {
+      // Abaikan jika mapping LID -> PN belum tersedia
+    }
+  }
 
   // ─── Deteksi DEV MODE (hanya log, TIDAK menindak) ──────────────────────
   // Di mode development, laporkan ke console kalau serialize MENGENALI pesan
