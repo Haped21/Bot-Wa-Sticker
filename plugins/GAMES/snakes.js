@@ -290,13 +290,42 @@ async function handle(sock, messageInfo) {
       }),
     );
 
-    const params = new URLSearchParams();
+    const sharp = (await import('sharp')).default;
+    const playerColors = ['#e53935', '#1e88e5', '#43a047', '#fdd835', '#8e24aa', '#fb8c00'];
+    const cellSize = 60;
+    const boardSize = cellSize * 10;
+
+    let cellsSvg = '';
+    for (let row = 0; row < 10; row++) {
+      for (let col = 0; col < 10; col++) {
+        const boardRow = 9 - row;
+        const num = boardRow % 2 === 0 ? boardRow * 10 + col + 1 : boardRow * 10 + (10 - col);
+        const x = col * cellSize;
+        const y = row * cellSize;
+        const fill = (row + col) % 2 === 0 ? '#fffde7' : '#e8f5e9';
+        cellsSvg += `<rect x="${x}" y="${y}" width="${cellSize}" height="${cellSize}" fill="${fill}" stroke="#b0bec5" stroke-width="1"/>`;
+        cellsSvg += `<text x="${x + 5}" y="${y + 15}" font-family="sans-serif" font-size="11" fill="#546e7a">${num}</text>`;
+      }
+    }
+
+    let tokensSvg = '';
     game.players.forEach((player, i) => {
-      params.append('pp', ppList[i]);
-      params.append('positions', game.positions[player] || 1);
+      const pos = Math.max(1, Math.min(100, game.positions[player] || 1));
+      const idx = pos - 1;
+      const boardRow = Math.floor(idx / 10);
+      const colInRow = idx % 10;
+      const col = boardRow % 2 === 0 ? colInRow : 9 - colInRow;
+      const row = 9 - boardRow;
+      const cx = col * cellSize + 30 + ((i % 2) * 14 - 7);
+      const cy = row * cellSize + 36 + (Math.floor(i / 2) * 12 - 6);
+      const color = playerColors[i % playerColors.length];
+      tokensSvg += `<circle cx="${cx}" cy="${cy}" r="11" fill="${color}" stroke="#ffffff" stroke-width="2"/>`;
+      tokensSvg += `<text x="${cx}" y="${cy + 4}" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="bold" fill="#ffffff">P${i + 1}</text>`;
     });
 
-    const API_URL = `https://api.autoresbot.com/api/maker/ulartangga?${params.toString()}`;
+    const boardSvg = Buffer.from(
+      `<svg width="${boardSize}" height="${boardSize}" xmlns="http://www.w3.org/2000/svg">${cellsSvg}${tokensSvg}</svg>`,
+    );
 
     try {
       if (opsiLoading == 'emoticon') {
@@ -307,7 +336,7 @@ async function handle(sock, messageInfo) {
         await kirimSticker(sock, remoteJid, `${dice}.webp`, message);
       }
 
-      const buffer = await ambilPapan(API_URL);
+      const buffer = await sharp(boardSvg).jpeg({ quality: 90 }).toBuffer();
 
       const customizedMessage = `🎲 @${
         senderLid.split('@')[0]

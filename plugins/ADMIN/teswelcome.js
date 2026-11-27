@@ -3,21 +3,63 @@ import { checkMessage, getWelcomeMedia } from "../../lib/participants.js";
 import config from "../../config.js";
 import fs from "fs";
 import path from "path";
-import axios from "axios";
+import sharp from "sharp";
+
+function escapeXml(str = "") {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+async function generateWelcomeCard({ name, gcname, member, template = "1" }) {
+  const palettes = {
+    default: { bg1: "#1a237e", bg2: "#0d47a1", accent: "#ffd54f" },
+    1: { bg1: "#1b5e20", bg2: "#2e7d32", accent: "#a5d6a7" },
+    2: { bg1: "#4a148c", bg2: "#7b1fa2", accent: "#f48fb1" },
+    3: { bg1: "#bf360c", bg2: "#e64a19", accent: "#ffcc80" },
+    4: { bg1: "#004d40", bg2: "#00796b", accent: "#80cbc4" },
+    5: { bg1: "#263238", bg2: "#37474f", accent: "#4fc3f7" },
+    6: { bg1: "#880e4f", bg2: "#ad1457", accent: "#f8bbd0" },
+    7: { bg1: "#3e2723", bg2: "#5d4037", accent: "#ffe082" },
+  };
+  const pal = palettes[String(template)] || palettes.default;
+  const width = 800;
+  const height = 400;
+
+  const safeName = escapeXml((name || "Member").slice(0, 28));
+  const safeGroup = escapeXml((gcname || "Grup WhatsApp").slice(0, 34));
+
+  const svg = Buffer.from(`
+    <svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="${pal.bg1}"/>
+          <stop offset="100%" stop-color="${pal.bg2}"/>
+        </linearGradient>
+      </defs>
+      <rect width="${width}" height="${height}" fill="url(#bg)"/>
+      <rect x="20" y="20" width="${width - 40}" height="${height - 40}" rx="20" fill="none" stroke="${pal.accent}" stroke-width="4" opacity="0.8"/>
+      <text x="50%" y="120" text-anchor="middle" font-family="sans-serif" font-size="48" font-weight="bold" fill="${pal.accent}" letter-spacing="4">WELCOME</text>
+      <text x="50%" y="205" text-anchor="middle" font-family="sans-serif" font-size="36" font-weight="bold" fill="#ffffff">${safeName}</text>
+      <text x="50%" y="265" text-anchor="middle" font-family="sans-serif" font-size="24" fill="#e0e0e0">${safeGroup}</text>
+      <text x="50%" y="325" text-anchor="middle" font-family="sans-serif" font-size="20" fill="${pal.accent}">Member ke-${member || 1}</text>
+    </svg>
+  `);
+
+  return await sharp(svg).jpeg({ quality: 90 }).toBuffer();
+}
 
 async function handle(sock, messageInfo) {
-  const { remoteJid, sender, message, pushName, prefix, command, isGroup } =
-    messageInfo;
+  const { remoteJid, message, pushName, prefix, command, isGroup } = messageInfo;
   let { content } = messageInfo;
   try {
-    // Tanpa angka -> tampilkan setelan welcome grup ini apa adanya, supaya
-    // admin bisa langsung mengecek hasil .setwelcome tanpa menghafal nomor.
     if (!content && isGroup) {
       content = String(
         (await checkMessage(remoteJid, "templatewelcome")) || config.typewelcome || "1"
       );
 
-      // Foto/video milik grup sendiri (.setwelcome foto / video)
       if (content === "media") {
         const media = getWelcomeMedia(remoteJid);
         const filePath = media
@@ -48,107 +90,24 @@ async function handle(sock, messageInfo) {
       }
     }
 
-    // Validasi input konten
     if (!content) {
       await sock.sendMessage(
         remoteJid,
         {
-          text: `_⚠️ Format Penggunaan:_ \n\n_💬 Contoh:_ _*${
-            prefix + command
-          } 1*_`,
+          text: `_⚠️ Format Penggunaan:_ \n\n_💬 Contoh:_ _*${prefix + command} 1*_`,
         },
         { quoted: message }
       );
       return;
     }
 
-    // Indikator proses
     await sock.sendMessage(remoteJid, {
       react: { text: "⏰", key: message.key },
     });
 
-    // Ambil metadata grup dan profil pengguna
-    const groupMetadata = await getGroupMetadata(sock, remoteJid);
-    const { size, subject, desc } = groupMetadata;
-    const ppUser = await getProfilePictureUrl(sock, sender);
-    const ppGroup = await getProfilePictureUrl(sock, remoteJid);
-
-    let buffer;
-
-    // Mapping content ke parameter API
-    const apiRoutes = {
-      // Template baru: cukup foto profil + nama
-      default: {
-        endpoint: "https://api.autoresbot.com/api/maker/welcome",
-        params: {
-          pp: ppUser,
-          name: pushName,
-          gcname: subject,
-          member: size,
-          ppgc: ppGroup,
-        },
-      },
-      1: {
-        endpoint: "https://api.autoresbot.com/api/maker/welcome1",
-        params: {
-          pp: ppUser,
-          name: pushName,
-          gcname: subject,
-          member: size,
-          ppgc: ppGroup,
-        },
-      },
-      2: {
-        endpoint: "https://api.autoresbot.com/api/maker/welcome2",
-        params: {
-          pp: ppUser,
-          name: pushName,
-          gcname: subject,
-          member: size,
-          ppgc: ppGroup,
-          bg: "https://api.autoresbot.com/api/maker/bg-default",
-        },
-      },
-      3: {
-        endpoint: "https://api.autoresbot.com/api/maker/welcome3",
-        params: {
-          pp: ppUser,
-          name: pushName,
-          gcname: subject,
-          desk: desc || "-",
-          ppgc: ppGroup,
-          bg: "https://api.autoresbot.com/api/maker/bg-default",
-        },
-      },
-      4: {
-        endpoint: "https://api.autoresbot.com/api/maker/welcome4",
-        params: { pp: ppUser, name: pushName },
-      },
-      5: {
-        endpoint: "https://api.autoresbot.com/api/maker/welcome5",
-        params: { pp: ppUser, name: pushName },
-      },
-      6: {
-        endpoint: "https://api.autoresbot.com/api/maker/welcome6",
-        params: {
-          pp: ppUser,
-          name: pushName,
-          gcname: subject,
-          member: size,
-          ppgc: ppGroup,
-        },
-      },
-      7: {
-        endpoint: "https://api.autoresbot.com/api/maker/welcome7",
-        params: {
-          pp: ppUser,
-          name: pushName,
-          gcname: subject,
-          member: size,
-          ppgc: ppGroup,
-        },
-      },
-    };
+    const groupMetadata = isGroup ? await getGroupMetadata(sock, remoteJid) : null;
+    const subject = groupMetadata?.subject || "Grup WhatsApp";
+    const size = groupMetadata?.size || 1;
 
     if (content == "text") {
       await sock.sendMessage(
@@ -161,9 +120,8 @@ async function handle(sock, messageInfo) {
       return;
     }
 
-    // Periksa apakah content valid
-    const route = apiRoutes[content];
-    if (!route) {
+    const validTemplates = ["default", "1", "2", "3", "4", "5", "6", "7"];
+    if (!validTemplates.includes(String(content))) {
       await sock.sendMessage(
         remoteJid,
         {
@@ -173,45 +131,14 @@ async function handle(sock, messageInfo) {
       );
       return;
     }
-    try {
-      const response = await axios.post(route.endpoint, route.params, {
-        responseType: "arraybuffer", // Mengembalikan data sebagai buffer
-      });
-      buffer = Buffer.from(response.data);
-    } catch (error) {
-      if (error.response) {
-        // Error dari server, ambil detail responsenya
-        const status = error.response.status;
-        const statusText = error.response.statusText;
-        let responseData;
 
-        try {
-          // Coba parsing body response sebagai JSON
-          responseData = JSON.parse(
-            Buffer.from(error.response.data).toString()
-          );
-        } catch (parseErr) {
-          // Kalau tidak bisa di-parse, tampilkan raw string
-          responseData = Buffer.from(error.response.data).toString();
-        }
+    const buffer = await generateWelcomeCard({
+      name: pushName,
+      gcname: subject,
+      member: size,
+      template: content,
+    });
 
-        console.error(
-          `Error fetching welcome buffer:
-  Status: ${status} ${statusText}
-  Response:`,
-          responseData
-        );
-      } else if (error.request) {
-        // Request dikirim, tapi tidak ada response
-        console.error("No response received from API:", error.request);
-      } else {
-        // Kesalahan saat menyiapkan request
-        console.error("Error in setting up the request:", error.message);
-      }
-      buffer = null;
-    }
-
-    // Kirim hasil ke pengguna
     await sock.sendMessage(
       remoteJid,
       {
