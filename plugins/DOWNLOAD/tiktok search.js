@@ -1,9 +1,6 @@
+import fetch from "node-fetch";
 import { logCustom } from "../../lib/logger.js";
 import { downloadToBuffer } from "../../lib/utils.js";
-
-import ApiAutoresbotModule from "api-autoresbot";
-const ApiAutoresbot = ApiAutoresbotModule.default || ApiAutoresbotModule;
-import config from "../../config.js";
 
 async function sendMessageWithQuote(sock, remoteJid, message, text) {
   await sock.sendMessage(remoteJid, { text }, { quoted: message });
@@ -13,64 +10,77 @@ async function handle(sock, messageInfo) {
   const { remoteJid, message, content, prefix, command } = messageInfo;
 
   try {
-    // Validasi input: pastikan konten ada
-    if (!content.trim() || content.trim() == "") {
+    if (!content || !content.trim()) {
       return sendMessageWithQuote(
         sock,
         remoteJid,
         message,
-        `_⚠️ Format Penggunaan:_ \n\n_💬 Contoh:_ _*${
-          prefix + command
-        } kucing lucu*_`
+        `_⚠️ Format Penggunaan:_ \n\n_💬 Contoh:_ _*${prefix + command} kucing lucu*_`
       );
     }
 
-    // Tampilkan reaksi "Loading"
     await sock.sendMessage(remoteJid, {
       react: { text: "⏰", key: message.key },
     });
 
-    // Inisialisasi API
-    const api = new ApiAutoresbot(config.APIKEY);
+    const url = `https://www.tikwm.com/api/feed/search?keywords=${encodeURIComponent(content.trim())}&count=5`;
+    const res = await fetch(url);
+    const json = await res.json();
+    const videos = json?.data?.videos || [];
 
-    // Memanggil API untuk mendapatkan data video TikTok
-    const response = await api.get("/api/search/tiktoksearch", {
-      text: content,
-    });
-
-    const result = response?.data || response;
-
-    if (!result || !result.no_watermark) {
-      throw new Error("API tidak mengembalikan data valid");
+    if (videos.length === 0) {
+      return sendMessageWithQuote(
+        sock,
+        remoteJid,
+        message,
+        `⚠️ Tidak ditemukan hasil TikTok untuk *"${content.trim()}"*.`
+      );
     }
 
-    // Download file ke buffer
-    const audioBuffer = await downloadToBuffer(result.no_watermark, "mp4");
+    const first = videos[0];
+    const listText = videos
+      .map(
+        (v, i) =>
+          `${i + 1}. *${v.title || "Tanpa Judul"}*\n   👤 ${v.author?.nickname || "-"} | ⏱️ ${v.duration || 0}s\n   🔗 https://www.tiktok.com/@${v.author?.unique_id || "user"}/video/${v.video_id}`
+      )
+      .join("\n\n");
 
-    // Mengirim video tanpa watermark dan caption
-    await sock.sendMessage(
+    if (first.play) {
+      try {
+        const buf = await downloadToBuffer(first.play, "mp4");
+        await sock.sendMessage(
+          remoteJid,
+          { video: buf, caption: `🔍 *Hasil Pencarian TikTok: "${content.trim()}"*\n\n${listText}` },
+          { quoted: message }
+        );
+        return;
+      } catch {
+        // fallback ke list teks saja
+      }
+    }
+
+    await sendMessageWithQuote(
+      sock,
       remoteJid,
-      {
-        video: audioBuffer,
-        caption: result.title,
-      },
-      { quoted: message }
+      message,
+      `🔍 *Hasil Pencarian TikTok: "${content.trim()}"*\n\n${listText}`
     );
   } catch (error) {
-    console.error("Kesalahan saat memproses perintah TikTok:", error);
-    logCustom("info", content, `ERROR-COMMAND-${command}.txt`);
-    // Kirim pesan kesalahan yang lebih informatif
-    const errorMessage = `Maaf, terjadi kesalahan saat memproses permintaan Anda. Mohon coba lagi nanti.\n\n*Detail Kesalahan:* ${
-      error.message || error
-    }`;
-    await sendMessageWithQuote(sock, remoteJid, message, errorMessage);
+    console.error("Error tiktoksearch:", error);
+    logCustom("info", content || "", `ERROR-COMMAND-${command}.txt`);
+    await sendMessageWithQuote(
+      sock,
+      remoteJid,
+      message,
+      `Maaf, gagal mencari video TikTok.\n\n*Detail:* ${error.message}`
+    );
   }
 }
 
 export default {
   handle,
-  Commands: ["tiktoksearch", "ttsearch", "tts"], // Menentukan perintah yang diproses oleh handler ini
+  Commands: ["tiktoksearch", "ttsearch", "tts"],
   OnlyPremium: false,
   OnlyOwner: false,
-  limitDeduction: 1, // Jumlah limit yang akan dikurangi
+  limitDeduction: 1,
 };

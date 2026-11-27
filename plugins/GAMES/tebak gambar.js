@@ -1,126 +1,115 @@
-import ApiAutoresbotModule from "api-autoresbot";
-const ApiAutoresbot = ApiAutoresbotModule.default || ApiAutoresbotModule;
-
-import config from "../../config.js";
-const api = new ApiAutoresbot(config.APIKEY);
 import mess from "../../strings.js";
 import { logWithTime } from "../../lib/utils.js";
-
-const WAKTU_GAMES = 60; // 60 detik
-
 import {
   addUser,
   removeUser,
   isUserPlaying,
 } from "../../database/temporary_db/tebak gambar.js";
 
-/** Samakan bentuk jawaban: huruf kecil, tanpa spasi berlebih. */
+const WAKTU_GAMES = 60;
+
+const SOAL_LIST = [
+  { emoji: "🐘", deskripsi: "Hewan darat terbesar berbelalai", jawaban: "gajah" },
+  { emoji: "🦁", deskripsi: "Raja hutan", jawaban: "singa" },
+  { emoji: "🐯", deskripsi: "Kucing besar bercorak loreng", jawaban: "harimau" },
+  { emoji: "🦒", deskripsi: "Hewan berleher sangat panjang", jawaban: "jerapah" },
+  { emoji: "🐊", deskripsi: "Reptil pemangsa di sungai", jawaban: "buaya" },
+  { emoji: "🐢", deskripsi: "Hewan bercangkang berjalan lambat", jawaban: "kura kura" },
+  { emoji: "🐧", deskripsi: "Burung yang hidup di kutub dan tidak bisa terbang", jawaban: "penguin" },
+  { emoji: "🐬", deskripsi: "Mamalia laut yang cerdas", jawaban: "lumba lumba" },
+  { emoji: "🦋", deskripsi: "Serangga bersayap indah hasil metamorfosis ulat", jawaban: "kupu kupu" },
+  { emoji: "🐝", deskripsi: "Serangga penghasil madu", jawaban: "lebah" },
+  { emoji: "🍉", deskripsi: "Buah besar berkulit hijau dan berdaging merah", jawaban: "semangka" },
+  { emoji: "🍍", deskripsi: "Buah kuning bermahkota daun berduri", jawaban: "nanas" },
+  { emoji: "🍓", deskripsi: "Buah kecil berwarna merah berbintik", jawaban: "stroberi" },
+  { emoji: "🍌", deskripsi: "Buah kuning melengkung kesukaan monyet", jawaban: "pisang" },
+  { emoji: "🥑", deskripsi: "Buah hijau berbiji besar di tengah", jawaban: "alpukat" },
+  { emoji: "🌋", deskripsi: "Gunung yang mengeluarkan lahar", jawaban: "gunung berapi" },
+  { emoji: "🌈", deskripsi: "Lengkungan warna-warni setelah hujan", jawaban: "pelangi" },
+  { emoji: "🚀", deskripsi: "Kendaraan luar angkasa", jawaban: "roket" },
+  { emoji: "🚁", deskripsi: "Pesawat berbaling-baling di atas", jawaban: "helikopter" },
+  { emoji: "🎸", deskripsi: "Alat musik petik berdawai", jawaban: "gitar" },
+  { emoji: "🥁", deskripsi: "Alat musik pukul", jawaban: "drum" },
+  { emoji: "📷", deskripsi: "Alat untuk memotret", jawaban: "kamera" },
+  { emoji: "⌚", deskripsi: "Penunjuk waktu di pergelangan", jawaban: "jam tangan" },
+  { emoji: "🔑", deskripsi: "Alat untuk membuka gembok", jawaban: "kunci" },
+  { emoji: "🧲", deskripsi: "Benda penarik besi", jawaban: "magnet" },
+  { emoji: "🩺", deskripsi: "Alat dokter mendengar detak jantung", jawaban: "stetoskop" },
+  { emoji: "🔭", deskripsi: "Alat melihat benda langit", jawaban: "teleskop" },
+  { emoji: "🔬", deskripsi: "Alat melihat benda mikroskopis", jawaban: "mikroskop" },
+  { emoji: "🍕", deskripsi: "Makanan bulat khas Italia", jawaban: "pizza" },
+  { emoji: "🍩", deskripsi: "Kue bulat berlubang di tengah", jawaban: "donat" },
+  { emoji: "🍔", deskripsi: "Roti isi daging dan sayuran", jawaban: "burger" },
+  { emoji: "🍿", deskripsi: "Cemilan jagung meletup di bioskop", jawaban: "popcorn" },
+  { emoji: "🧊", deskripsi: "Air yang membeku", jawaban: "es batu" },
+  { emoji: "⚽", deskripsi: "Olahraga menendang bola ke gawang", jawaban: "sepak bola" },
+  { emoji: "🏀", deskripsi: "Olahraga memasukkan bola ke keranjang", jawaban: "basket" },
+  { emoji: "🏸", deskripsi: "Olahraga dengan raket dan kok", jawaban: "bulu tangkis" },
+  { emoji: "♟️", deskripsi: "Permainan strategi raja dan ratu", jawaban: "catur" },
+  { emoji: "☂️", deskripsi: "Pelindung dari hujan dan panas", jawaban: "payung" },
+  { emoji: "🕯️", deskripsi: "Penerang dari wax dan sumbu", jawaban: "lilin" },
+  { emoji: "🧭", deskripsi: "Alat penunjuk arah mata angin", jawaban: "kompas" },
+];
+
 function rapikanJawaban(teks) {
-  return String(teks || '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
+  return String(teks || "").toLowerCase().replace(/\s+/g, " ").trim();
 }
 
 async function handle(sock, messageInfo) {
   const { remoteJid, message, fullText } = messageInfo;
 
-  if (!String(fullText || '').toLowerCase().includes('gambar')) {
+  if (!String(fullText || "").toLowerCase().includes("gambar")) {
     return true;
   }
 
-  // Dicek SEBELUM memanggil API: dulu urutannya terbalik sehingga setiap
-  // ketikan saat permainan berjalan tetap memakai satu permintaan ke server.
   if (isUserPlaying(remoteJid)) {
     return await sock.sendMessage(
       remoteJid,
       { text: mess.game.isPlaying },
-      { quoted: message },
-    );
-  }
-
-  try {
-    const response = await api.get(`/api/game/tebakgambar`);
-
-    const UrlData = response.data.img;
-    const answer = response.data.jawaban;
-    const deskripsi = response.data.deskripsi;
-
-
-    // Soal yang tidak lengkap dulu tetap diteruskan sampai meledak saat
-    // jawabannya diolah, dan isi error mentahnya ikut terkirim ke grup.
-    if (!rapikanJawaban(answer)) {
-      logWithTime('Tebak Gambar', `Soal tidak lengkap dari server: ${JSON.stringify(response?.data)}`);
-      return await sock.sendMessage(
-        remoteJid,
-        { text: '⚠️ _Soal sedang tidak tersedia. Coba lagi sebentar lagi._' },
-        { quoted: message },
-      );
-    }
-    // Data permainan disimpan DULU, timernya menyusul. Dengan urutan ini
-    // tidak pernah ada timer yang berjalan tanpa data permainannya.
-    const dataGame = {
-      answer: rapikanJawaban(answer),
-      hadiah: 10, // jumlah money jika menang
-      command: fullText,
-      timer: null,
-    };
-
-    addUser(remoteJid, dataGame);
-
-    const timer = setTimeout(async () => {
-      if (!isUserPlaying(remoteJid)) return;
-
-      removeUser(remoteJid); // Hapus user dari database jika waktu habis
-
-      try {
-        if (mess.game_handler.waktu_habis) {
-          const messageWarning = mess.game_handler.waktu_habis.replace(
-            "@answer",
-            answer
-          );
-          await sock.sendMessage(
-            remoteJid,
-            { text: messageWarning },
-            { quoted: message }
-          );
-        }
-      } catch (error) {
-        // Tanpa penangkap ini kegagalan kirim (mis. sesi sedang reconnect)
-        // hilang diam-diam: permainannya sudah dihapus tapi pemain tidak
-        // pernah diberi tahu jawabannya.
-        logWithTime('Tebak Gambar', `Gagal kirim pesan waktu habis: ${error?.message || error}`);
-      }
-    }, WAKTU_GAMES * 1000);
-
-    // Permainannya bisa saja sudah selesai sebelum baris ini.
-    if (isUserPlaying(remoteJid)) {
-      dataGame.timer = timer;
-    } else {
-      clearTimeout(timer);
-    }
-
-    await sock.sendMessage(
-      remoteJid,
-      {
-        image: { url: UrlData },
-        caption: `Silahkan Jawab Soal Di Atas Ini\n\nDeskripsi : ${deskripsi}\nWaktu : ${WAKTU_GAMES}s`,
-      },
       { quoted: message }
     );
-
-    logWithTime("Tebak Gambar", `Jawaban : ${answer}`);
-  } catch (error) {
-    // Jangan tinggalkan permainan setengah jadi di memori.
-    removeUser(remoteJid);
-    logWithTime('Tebak Gambar', `Gagal memulai permainan: ${error?.message || error}`);
-
-    await sock.sendMessage(
-      remoteJid,
-      { text: '⚠️ _Gagal memuat soal. Coba lagi sebentar lagi._' },
-      { quoted: message },
-    );
   }
+
+  const soal = SOAL_LIST[Math.floor(Math.random() * SOAL_LIST.length)];
+  const answer = rapikanJawaban(soal.jawaban);
+
+  const dataGame = {
+    answer,
+    hadiah: 10,
+    command: fullText,
+    timer: null,
+  };
+
+  addUser(remoteJid, dataGame);
+
+  const timer = setTimeout(async () => {
+    if (!isUserPlaying(remoteJid)) return;
+    removeUser(remoteJid);
+    try {
+      if (mess.game_handler?.waktu_habis) {
+        const messageWarning = mess.game_handler.waktu_habis.replace("@answer", soal.jawaban);
+        await sock.sendMessage(remoteJid, { text: messageWarning }, { quoted: message });
+      }
+    } catch (error) {
+      logWithTime("Tebak Gambar", `Gagal kirim waktu habis: ${error?.message || error}`);
+    }
+  }, WAKTU_GAMES * 1000);
+
+  if (isUserPlaying(remoteJid)) {
+    dataGame.timer = timer;
+  } else {
+    clearTimeout(timer);
+  }
+
+  await sock.sendMessage(
+    remoteJid,
+    {
+      text: `🎯 *TEBAK GAMBAR / EMOJI*\n\n${soal.emoji}\n\nDeskripsi: ${soal.deskripsi}\nWaktu: ${WAKTU_GAMES}s`,
+    },
+    { quoted: message }
+  );
+
+  logWithTime("Tebak Gambar", `Jawaban : ${soal.jawaban}`);
 }
 
 export default {

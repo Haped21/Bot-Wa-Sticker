@@ -1,45 +1,27 @@
-import { tiktok } from "../../lib/scrape/tiktok.js";
+import fetch from "node-fetch";
+import { ttdl } from "btch-downloader";
 import { logCustom } from "../../lib/logger.js";
-import {
-  forceConvertToM4a,
-  extractLink,
-  downloadToBuffer,
-} from "../../lib/utils.js";
+import { downloadToBuffer } from "../../lib/utils.js";
+import { resolveTiktokUrl } from "../../lib/scrape/tiktok.js";
 
-/**
- * Mengirim pesan teks dengan quote
- */
 async function sendMessageWithQuote(sock, remoteJid, message, text) {
   await sock.sendMessage(remoteJid, { text }, { quoted: message });
-}
-
-/**
- * Validasi apakah URL berasal dari TikTok
- */
-function isTikTokUrl(url) {
-  return /tiktok\.com/i.test(url);
 }
 
 async function handle(sock, messageInfo) {
   const { remoteJid, message, content, prefix, command } = messageInfo;
 
   try {
-    const trimmedContent = content.trim();
-
-    // Validasi input kosong
-    if (!trimmedContent) {
+    if (!content || !content.trim()) {
       return sendMessageWithQuote(
         sock,
         remoteJid,
         message,
-        `_⚠️ Format Penggunaan:_\n_💬 Contoh:_ _*${prefix + command} linknya*_`
+        `_⚠️ Format Penggunaan:_ \n\n_💬 Contoh:_ _*${prefix + command} https://vt.tiktok.com/xxx*_`
       );
     }
 
-    const validLink = extractLink(trimmedContent);
-
-    // Validasi URL TikTok
-    if (!isTikTokUrl(validLink)) {
+    if (!/tiktok\.com/i.test(content)) {
       return sendMessageWithQuote(
         sock,
         remoteJid,
@@ -48,62 +30,52 @@ async function handle(sock, messageInfo) {
       );
     }
 
-    // Tampilkan reaksi "Loading"
     await sock.sendMessage(remoteJid, {
       react: { text: "⏰", key: message.key },
     });
 
-    // Ambil data TikTok
-    const response = await tiktok(validLink);
+    const validLink = await resolveTiktokUrl(content.trim()).catch(() => content.trim());
 
-    // Validasi response.music
-    if (!response?.music) {
-      console.error(
-        "Error: Tidak ada URL musik yang ditemukan dalam response."
-      );
-      logCustom("info", trimmedContent, `ERROR-COMMAND-${command}.txt`);
-      return sendMessageWithQuote(
-        sock,
-        remoteJid,
-        message,
-        "Gagal mengambil audio dari TikTok. Coba lagi nanti."
-      );
-    }
-
-    let outputUrl = response.music;
-
+    let audioUrl = null;
     try {
-      // Konversi ke M4A jika memungkinkan
-      outputUrl = await forceConvertToM4a({ url: response.music });
-      const audioBuffer = await downloadToBuffer(outputUrl, "mp3");
-
-      await sock.sendMessage(
-        remoteJid,
-        {
-          audio: audioBuffer,
-          fileName: "tiktok.mp3",
-          mimetype: "audio/mp4",
-        },
-        { quoted: message }
-      );
-    } catch (conversionError) {
-      await sock.sendMessage(
-        remoteJid,
-        {
-          audio: { url: outputUrl },
-          fileName: "tiktok.mp3",
-          mimetype: "audio/mp4",
-        },
-        { quoted: message }
-      );
+      const res = await fetch(`https://www.tikwm.com/api/?url=${encodeURIComponent(validLink)}`);
+      const json = await res.json();
+      if (json?.code === 0 && json?.data?.music) {
+        audioUrl = json.data.music;
+      }
+    } catch {
+      // ignore
     }
-  } catch (error) {
-    logCustom("info", content, `ERROR-COMMAND-${command}.txt`);
 
-    const errorMessage = `Maaf, terjadi kesalahan saat memproses permintaan Anda.\n\n*Detail Kesalahan:* ${
-      error.message || error
-    }`;
-    await sendMessageWithQuote(sock, remoteJid, message, errorMessage);
+    if (!audioUrl) {
+      const btch = await ttdl(validLink);
+      audioUrl = btch?.audio?.[0] || btch?.audio;
+    }
+
+    if (!audioUrl) {
+      throw new Error("Audio TikTok tidak ditemukan.");
+    }
+
+    const audioBuffer = await downloadToBuffer(audioUrl, "mp3");
+
+    await sock.sendMessage(
+      remoteJid,
+      {
+        audio: audioBuffer,
+        mimetype: "audio/mp4",
+      },
+      { quoted: message }
+    );
+  } catch (error) {
+    console.error("Error tiktokmp3:", error);
+    logCustom("info", content || "", `ERROR-COMMAND-${command}.txt`);
+
+    await sendMessageWithQuote(
+      sock,
+      remoteJid,
+      message,
+      `Maaf, terjadi kesalahan saat mengunduh audio TikTok.\n\n*Detail:* ${error.message}`
+    );
   }
 }
 

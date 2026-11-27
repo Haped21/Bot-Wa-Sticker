@@ -1,17 +1,11 @@
-import ApiAutoresbotModule from "api-autoresbot";
-const ApiAutoresbot = ApiAutoresbotModule.default || ApiAutoresbotModule;
-
 import fs from "fs";
 import path from "path";
+import sharp from "sharp";
 import mess from "../../strings.js";
-import config from "../../config.js";
-
 import { downloadQuotedMedia, downloadMedia, reply } from "../../lib/utils.js";
-import { uploadImageFile, logShort } from "../../lib/uploader.js";
 
 async function handle(sock, messageInfo) {
-  const { m, remoteJid, message, content, prefix, command, type, isQuoted } =
-    messageInfo;
+  const { m, remoteJid, message, prefix, command, type, isQuoted } = messageInfo;
 
   try {
     const mediaType = isQuoted ? isQuoted.type : type;
@@ -22,12 +16,10 @@ async function handle(sock, messageInfo) {
       );
     }
 
-    // Tampilkan reaksi "Loading"
     await sock.sendMessage(remoteJid, {
       react: { text: "⏰", key: message.key },
     });
 
-    // Download & Upload media
     const media = isQuoted
       ? await downloadQuotedMedia(message)
       : await downloadMedia(message);
@@ -37,40 +29,50 @@ async function handle(sock, messageInfo) {
       throw new Error("File media tidak ditemukan setelah diunduh.");
     }
 
-    // Format dinormalisasi lebih dulu: WhatsApp menyimpan setiap imageMessage
-    // sebagai .jpg walau isinya WebP/PNG, dan server uploader menolak bila isi
-    // file tidak cocok dengan format yang dideklarasikan.
-    const url = await uploadImageFile(mediaPath, { convert: true, label: "WANTED" });
+    const width = 500;
+    const height = 650;
+    const photoWidth = 400;
+    const photoHeight = 380;
 
-    const api = new ApiAutoresbot(config.APIKEY);
-    const MediaBuffer = await api.getBuffer("/api/maker/wanted", { url });
+    const resizedPhoto = await sharp(mediaPath)
+      .resize(photoWidth, photoHeight, { fit: "cover" })
+      .modulate({ saturation: 0.6 })
+      .toBuffer();
 
-    if (!Buffer.isBuffer(MediaBuffer)) {
-      throw new Error("Invalid response: Expected Buffer.");
-    }
+    const posterSvg = Buffer.from(`
+      <svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
+        <rect width="${width}" height="${height}" fill="#e6cfa3"/>
+        <rect x="18" y="18" width="${width - 36}" height="${height - 36}" fill="none" stroke="#3b2611" stroke-width="6"/>
+        <rect x="28" y="28" width="${width - 56}" height="${height - 56}" fill="none" stroke="#3b2611" stroke-width="2"/>
+        <text x="50%" y="95" text-anchor="middle" font-family="serif" font-size="64" font-weight="bold" fill="#2c1a0a" letter-spacing="6">WANTED</text>
+        <text x="50%" y="555" text-anchor="middle" font-family="serif" font-size="30" font-weight="bold" fill="#5c1616" letter-spacing="3">DEAD OR ALIVE</text>
+        <text x="50%" y="600" text-anchor="middle" font-family="monospace" font-size="24" font-weight="bold" fill="#2c1a0a">REWARD $1,000,000</text>
+      </svg>
+    `);
+
+    const outputBuffer = await sharp(posterSvg)
+      .composite([{ input: resizedPhoto, top: 120, left: 50 }])
+      .jpeg({ quality: 90 })
+      .toBuffer();
 
     await sock.sendMessage(
       remoteJid,
       {
-        image: MediaBuffer,
+        image: outputBuffer,
         caption: mess.general.success,
       },
       { quoted: message }
     );
   } catch (error) {
-    // Satu baris ringkas di console; detail lengkap masuk logs/api.log.
-    // (Label sebelumnya tertulis "Hd" — salin-tempel dari plugin lain.)
-    logShort("WANTED", `Error: ${error?.serverMessage || error?.message || error}`, error);
-
-    // Kirim pesan kesalahan yang lebih informatif
-    const errorMessage = `_Terjadi kesalahan saat memproses gambar._`;
-    await reply(m, errorMessage);
+    console.error("WANTED Error:", error);
+    await reply(m, `_Terjadi kesalahan saat memproses gambar: ${error.message}_`);
   }
 }
+
 export default {
   handle,
-  Commands: ["wanted"], // Perintah yang diproses oleh handler ini
+  Commands: ["wanted"],
   OnlyPremium: false,
   OnlyOwner: false,
-  limitDeduction: 1, // Jumlah limit yang akan dikurangi
+  limitDeduction: 1,
 };

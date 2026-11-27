@@ -1,13 +1,5 @@
-import ApiAutoresbotModule from "api-autoresbot";
-const ApiAutoresbot = ApiAutoresbotModule.default || ApiAutoresbotModule;
-
-import config from "../../config.js";
-const api = new ApiAutoresbot(config.APIKEY);
 import mess from "../../strings.js";
 import { logWithTime } from "../../lib/utils.js";
-
-const WAKTU_GAMES = 60; // 60 detik
-
 import {
   addUser,
   removeUser,
@@ -15,26 +7,57 @@ import {
   isUserPlaying,
 } from "../../database/temporary_db/tebak kata.js";
 
-/** Samakan bentuk jawaban: huruf kecil, tanpa spasi berlebih. */
+const WAKTU_GAMES = 60;
+
+const SOAL_KATA = [
+  { soal: "Apa ibu kota negara Indonesia?", jawaban: "jakarta" },
+  { soal: "Apa ibu kota provinsi Jawa Barat?", jawaban: "bandung" },
+  { soal: "Apa ibu kota provinsi Jawa Timur?", jawaban: "surabaya" },
+  { soal: "Apa ibu kota negara Jepang?", jawaban: "tokyo" },
+  { soal: "Apa ibu kota negara Korea Selatan?", jawaban: "seoul" },
+  { soal: "Apa ibu kota negara Inggris?", jawaban: "london" },
+  { soal: "Apa ibu kota negara Prancis?", jawaban: "paris" },
+  { soal: "Planet terdekat dari Matahari adalah?", jawaban: "merkurius" },
+  { soal: "Planet terbesar di tata surya adalah?", jawaban: "jupiter" },
+  { soal: "Planet yang dijuluki planet merah adalah?", jawaban: "mars" },
+  { soal: "Satelit alami bumi adalah?", jawaban: "bulan" },
+  { soal: "Sungai terpanjang di Indonesia adalah Sungai?", jawaban: "kapuas" },
+  { soal: "Danau terbesar di Indonesia adalah Danau?", jawaban: "toba" },
+  { soal: "Gunung tertinggi di Pulau Jawa adalah?", jawaban: "semeru" },
+  { soal: "Candi Buddha terbesar di Indonesia adalah?", jawaban: "borobudur" },
+  { soal: "Rumah adat Sumatera Barat disebut?", jawaban: "gadang" },
+  { soal: "Alat musik tradisional Jawa Barat yang terbuat dari bambu adalah?", jawaban: "angklung" },
+  { soal: "Senjata tradisional suku Bugis adalah?", jawaban: "badik" },
+  { soal: "Mata uang negara Jepang adalah?", jawaban: "yen" },
+  { soal: "Mata uang negara Malaysia adalah?", jawaban: "ringgit" },
+  { soal: "Mata uang negara Thailand adalah?", jawaban: "baht" },
+  { soal: "Organ tubuh manusia yang memompa darah adalah?", jawaban: "jantung" },
+  { soal: "Vitamin yang banyak terdapat pada jeruk adalah vitamin?", jawaban: "c" },
+  { soal: "Gas yang dihirup manusia untuk bernapas adalah?", jawaban: "oksigen" },
+  { soal: "Proses pembuatan makanan pada tumbuhan disebut?", jawaban: "fotosintesis" },
+  { soal: "Penemu bola lampu pijar adalah Thomas Alva?", jawaban: "edison" },
+  { soal: "Presiden pertama Republik Indonesia adalah?", jawaban: "soekarno" },
+  { soal: "Hari Kemerdekaan Indonesia diperingati setiap tanggal 17?", jawaban: "agustus" },
+  { soal: "Semboyan negara Indonesia adalah Bhinneka Tunggal?", jawaban: "ika" },
+  { soal: "Benua terbesar di dunia adalah Benua?", jawaban: "asia" },
+  { soal: "Samudra terluas di dunia adalah Samudra?", jawaban: "pasifik" },
+  { soal: "Bahan utama pembuat tempe adalah?", jawaban: "kedelai" },
+  { soal: "Makanan khas Padang yang terkenal mendunia adalah?", jawaban: "rendang" },
+  { soal: "Bahasa resmi negara Brasil adalah bahasa?", jawaban: "portugis" },
+  { soal: "Berapa jumlah provinsi di Pulau Jawa? (angka)", jawaban: "6" },
+];
+
 function rapikanJawaban(teks) {
-  return String(teks || "")
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .trim();
+  return String(teks || "").toLowerCase().replace(/\s+/g, " ").trim();
 }
 
 async function handle(sock, messageInfo) {
   const { remoteJid, message, fullText } = messageInfo;
 
-  // Dibandingkan dalam huruf kecil: dulu ".Tebak Kata" tidak cocok dengan
-  // "kata" sehingga perintahnya lewat begitu saja TANPA pesan apa pun.
   if (!String(fullText || "").toLowerCase().includes("kata")) {
     return true;
   }
 
-  // Dicek SEBELUM memanggil API. Dulu urutannya terbalik, jadi setiap kali
-  // ada yang mengetik ulang saat permainan berjalan, satu permintaan ke
-  // server tetap terpakai percuma.
   if (isUserPlaying(remoteJid)) {
     return await sock.sendMessage(
       remoteJid,
@@ -43,96 +66,45 @@ async function handle(sock, messageInfo) {
     );
   }
 
-  try {
-    const response = await api.get(`/api/game/tebakkata`);
+  const item = SOAL_KATA[Math.floor(Math.random() * SOAL_KATA.length)];
+  const jawaban = rapikanJawaban(item.jawaban);
 
-    const soal = response?.data?.soal;
-    const jawaban =
-      typeof response?.data?.jawaban === "string"
-        ? response.data.jawaban.trim()
-        : "";
+  addUser(remoteJid, {
+    answer: jawaban,
+    hadiah: 10,
+    command: fullText,
+    timer: null,
+  });
 
-    // Soal yang tidak lengkap dulu tetap diteruskan sampai meledak di
-    // `jawaban.toLowerCase()`, dan pemain hanya melihat tulisan error.
-    if (!soal || !jawaban) {
-      logWithTime(
-        "Tebak kata",
-        `Soal tidak lengkap dari server: ${JSON.stringify(response?.data)}`
-      );
-      return await sock.sendMessage(
-        remoteJid,
-        { text: "⚠️ _Soal sedang tidak tersedia. Coba lagi sebentar lagi._" },
-        { quoted: message }
-      );
-    }
-
-    // Datanya disimpan DULU, timernya menyusul. Dengan urutan ini tidak
-    // pernah ada timer yang berjalan tanpa data permainannya.
-    addUser(remoteJid, {
-      answer: rapikanJawaban(jawaban),
-      hadiah: 10, // jumlah money jika menang
-      command: fullText,
-      timer: null,
-    });
-
-    const timer = setTimeout(async () => {
-      if (!isUserPlaying(remoteJid)) return;
-
-      removeUser(remoteJid); // Hapus user dari database jika waktu habis
-
-      try {
-        if (mess.game_handler.waktu_habis) {
-          const messageWarning = mess.game_handler.waktu_habis.replace(
-            "@answer",
-            jawaban
-          );
-          await sock.sendMessage(
-            remoteJid,
-            { text: messageWarning },
-            { quoted: message }
-          );
-        }
-      } catch (error) {
-        // Tanpa penangkap ini kegagalan kirim (mis. sesi sedang reconnect)
-        // hilang diam-diam: permainannya sudah dihapus tapi pemain tidak
-        // pernah diberi tahu jawabannya.
-        logWithTime(
-          "Tebak kata",
-          `Gagal kirim pesan waktu habis: ${error?.message || error}`
-        );
-      }
-    }, WAKTU_GAMES * 1000);
-
-    const data = getUser(remoteJid);
-    if (data) {
-      data.timer = timer;
-    } else {
-      clearTimeout(timer); // permainannya sudah berakhir duluan
-    }
-
-    logWithTime("Tebak kata", `Jawaban : ${jawaban}`);
-
-    await sock.sendMessage(
-      remoteJid,
-      {
-        text: `Silahkan Jawab Pertanyaan Berikut\n\n${soal}\nWaktu : ${WAKTU_GAMES}s`,
-      },
-      { quoted: message }
-    );
-  } catch (error) {
-    // Jangan tinggalkan permainan setengah jadi di memori.
+  const timer = setTimeout(async () => {
+    if (!isUserPlaying(remoteJid)) return;
     removeUser(remoteJid);
-    logWithTime(
-      "Tebak kata",
-      `Gagal memulai permainan: ${error?.message || error}`
-    );
+    try {
+      if (mess.game_handler?.waktu_habis) {
+        const messageWarning = mess.game_handler.waktu_habis.replace("@answer", item.jawaban);
+        await sock.sendMessage(remoteJid, { text: messageWarning }, { quoted: message });
+      }
+    } catch (error) {
+      logWithTime("Tebak kata", `Gagal kirim waktu habis: ${error?.message || error}`);
+    }
+  }, WAKTU_GAMES * 1000);
 
-    await sock.sendMessage(
-      remoteJid,
-      { text: "⚠️ _Gagal memuat soal. Coba lagi sebentar lagi._" },
-      { quoted: message }
-    );
+  const data = getUser(remoteJid);
+  if (data) {
+    data.timer = timer;
+  } else {
+    clearTimeout(timer);
   }
+
+  logWithTime("Tebak kata", `Jawaban : ${jawaban}`);
+
+  await sock.sendMessage(
+    remoteJid,
+    {
+      text: `Silahkan Jawab Pertanyaan Berikut\n\n${item.soal}\nWaktu : ${WAKTU_GAMES}s`,
+    },
+    { quoted: message }
+  );
 }
 
 export default {

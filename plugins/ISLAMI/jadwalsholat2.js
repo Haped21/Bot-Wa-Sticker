@@ -1,41 +1,60 @@
-import ApiAutoresbotModule from "api-autoresbot";
-const ApiAutoresbot = ApiAutoresbotModule.default || ApiAutoresbotModule;
-
-import config from "../../config.js";
-import mess from "../../strings.js";
+import fetch from "node-fetch";
 
 async function handle(sock, messageInfo) {
   try {
     const { remoteJid, message, content, prefix, command } = messageInfo;
 
-    if (!content) {
+    if (!content || !content.trim()) {
       await sock.sendMessage(
         remoteJid,
         {
-          text: `_⚠️ Format Penggunaan:_ \n\n_💬 Contoh:_ _*${
-            prefix + command
-          } sambas*_`,
+          text: `_⚠️ Format Penggunaan:_ \n\n_💬 Contoh:_ _*${prefix + command} jakarta*_`,
         },
         { quoted: message }
       );
-      return; // Hentikan eksekusi jika tidak ada konten
+      return;
     }
 
     await sock.sendMessage(remoteJid, {
       react: { text: "⏰", key: message.key },
     });
-    const api = new ApiAutoresbot(config.APIKEY);
-    const buffer = await api.getBuffer(`/api/maker/jadwalsholat`, {
-      kota: content,
-    });
 
-    await sock.sendMessage(
-      remoteJid,
-      { image: buffer, caption: mess.general.success },
-      { quoted: message }
-    );
+    const kota = content.trim();
+    const url = `https://api.aladhan.com/v1/timingsByCity?city=${encodeURIComponent(kota)}&country=Indonesia&method=20`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+    const json = await res.json();
+    const timings = json?.data?.timings;
+    const dateReadable = json?.data?.date?.readable || "";
+
+    if (!timings) {
+      return await sock.sendMessage(
+        remoteJid,
+        { text: `⚠️ Jadwal sholat untuk kota *${kota}* tidak ditemukan.` },
+        { quoted: message }
+      );
+    }
+
+    const msg =
+      `🕌 *JADWAL SHOLAT — ${kota.toUpperCase()}*\n` +
+      `📅 _${dateReadable}_\n\n` +
+      `◧ [ ${timings.Imsak} ] Imsak\n` +
+      `◧ [ ${timings.Fajr} ] *Subuh*\n` +
+      `◧ [ ${timings.Sunrise} ] Terbit\n` +
+      `◧ [ ${timings.Dhuhr} ] *Dzuhur*\n` +
+      `◧ [ ${timings.Asr} ] *Ashar*\n` +
+      `◧ [ ${timings.Maghrib} ] *Maghrib*\n` +
+      `◧ [ ${timings.Isha} ] *Isya*`;
+
+    await sock.sendMessage(remoteJid, { text: msg }, { quoted: message });
   } catch (error) {
-    console.error("Error in handle function:", error.message);
+    console.error("Error jadwalsholat2:", error.message);
+    await sock.sendMessage(
+      messageInfo.remoteJid,
+      { text: `⚠️ Gagal mengambil jadwal sholat: ${error.message}` },
+      { quoted: messageInfo.message }
+    );
   }
 }
 
@@ -44,5 +63,5 @@ export default {
   Commands: ["jadwalsholat2"],
   OnlyPremium: false,
   OnlyOwner: false,
-  limitDeduction: 1, // Jumlah limit yang akan dikurangi
+  limitDeduction: 1,
 };

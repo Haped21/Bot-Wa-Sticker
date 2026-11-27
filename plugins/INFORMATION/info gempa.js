@@ -1,44 +1,52 @@
-import ApiAutoresbotModule from "api-autoresbot";
-const ApiAutoresbot = ApiAutoresbotModule.default || ApiAutoresbotModule;
-
-import config from "../../config.js";
+import fetch from "node-fetch";
 
 async function handle(sock, messageInfo) {
-  const { remoteJid, message, prefix, command, content } = messageInfo;
-
-  // Ikon loading untuk menunjukkan proses sedang berjalan
-  const loadingReaction = { react: { text: "⏰", key: message.key } };
-  const errorMessage =
-    "Maaf, terjadi kesalahan saat memproses permintaan Anda. Coba lagi nanti.";
+  const { remoteJid, message } = messageInfo;
 
   try {
-    // Mengirim reaksi loading
-    await sock.sendMessage(remoteJid, loadingReaction);
+    await sock.sendMessage(remoteJid, {
+      react: { text: "⏰", key: message.key },
+    });
 
-    const api = new ApiAutoresbot(config.APIKEY);
+    const res = await fetch("https://data.bmkg.go.id/DataMKG/TEWS/autogempa.json", {
+      headers: { "User-Agent": "Mozilla/5.0" },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-    // Memanggil endpoint API untuk mendapatkan informasi gempa
-    const response = await api.get(`/api/information/gempadirasakan`);
+    const json = await res.json();
+    const gempaInfo = json?.Infogempa?.gempa;
 
-    // Validasi respons dari API
-    if (response?.data?.length) {
-      const gempaInfo = response.data[0];
-      const capt = `_*Info Gempa Terbaru*_
+    if (gempaInfo) {
+      const shakemapUrl = gempaInfo.Shakemap
+        ? `https://data.bmkg.go.id/DataMKG/TEWS/${gempaInfo.Shakemap}`
+        : null;
 
-*◧ Tanggal:* ${gempaInfo.Tanggal}
+      const capt = `_*Info Gempa Terbaru (BMKG)*_
+
+*◧ Tanggal:* ${gempaInfo.Tanggal} (${gempaInfo.Jam})
 *◧ Wilayah:* ${gempaInfo.Wilayah}
-*◧ DateTime:* ${gempaInfo.DateTime}
 *◧ Lintang:* ${gempaInfo.Lintang}
 *◧ Bujur:* ${gempaInfo.Bujur}
 *◧ Magnitude:* ${gempaInfo.Magnitude}
 *◧ Kedalaman:* ${gempaInfo.Kedalaman}
-*◧ Dirasakan:* ${gempaInfo.Dirasakan || "Tidak ada informasi dirasakan"}
-`;
+*◧ Potensi:* ${gempaInfo.Potensi || "-"}
+*◧ Dirasakan:* ${gempaInfo.Dirasakan || "Tidak ada informasi dirasakan"}`;
 
-      // Mengirim informasi gempa kepada pengguna
+      if (shakemapUrl) {
+        try {
+          await sock.sendMessage(
+            remoteJid,
+            { image: { url: shakemapUrl }, caption: capt },
+            { quoted: message }
+          );
+          return;
+        } catch {
+          // fallback ke text jika gambar gagal
+        }
+      }
+
       await sock.sendMessage(remoteJid, { text: capt }, { quoted: message });
     } else {
-      // Mengirim pesan default jika data tidak tersedia
       await sock.sendMessage(
         remoteJid,
         { text: "Maaf, tidak ada informasi gempa saat ini." },
@@ -46,12 +54,10 @@ async function handle(sock, messageInfo) {
       );
     }
   } catch (error) {
-    console.error("Error saat memanggil API gempa:", error);
-
-    // Menangani error dan mengirim pesan ke pengguna
+    console.error("Error saat memanggil API BMKG:", error);
     await sock.sendMessage(
       remoteJid,
-      { text: `${errorMessage}\n\nDetail Kesalahan: ${error.message}` },
+      { text: `Maaf, terjadi kesalahan saat mengambil data BMKG.\n\nDetail: ${error.message}` },
       { quoted: message }
     );
   }

@@ -1,16 +1,7 @@
-const limit = 4; // jumlah gambar yang di kirim
-
-import ApiAutoresbotModule from "api-autoresbot";
-const ApiAutoresbot = ApiAutoresbotModule.default || ApiAutoresbotModule;
-
-import config from "../../config.js";
-
+import fetch from "node-fetch";
 import { logCustom } from "../../lib/logger.js";
+import { downloadToBuffer } from "../../lib/utils.js";
 import { resolveTiktokUrl } from "../../lib/scrape/tiktok.js";
-
-function isTikTokUrl(url) {
-  return /tiktok\.com/i.test(url);
-}
 
 async function sendMessageWithQuote(sock, remoteJid, message, text) {
   await sock.sendMessage(remoteJid, { text }, { quoted: message });
@@ -20,64 +11,74 @@ async function handle(sock, messageInfo) {
   const { remoteJid, message, content, prefix, command } = messageInfo;
 
   try {
-    // Validasi input
-    if (!content?.trim() || !isTikTokUrl(content)) {
+    if (!content || !content.trim()) {
       return sendMessageWithQuote(
         sock,
         remoteJid,
         message,
-        `_⚠️ Format Penggunaan:_ \n\n_💬 Contoh:_ _*${
-          prefix + command
-        } https://vt.tiktok.com/ZSjqUj8cc/*_`
+        `_⚠️ Format Penggunaan:_ \n\n_💬 Contoh:_ _*${prefix + command} https://vt.tiktok.com/xxx*_`
       );
     }
 
-    // Tampilkan reaksi "Loading"
+    if (!/tiktok\.com/i.test(content)) {
+      return sendMessageWithQuote(
+        sock,
+        remoteJid,
+        message,
+        "URL yang Anda masukkan tidak valid. Pastikan URL berasal dari TikTok."
+      );
+    }
+
     await sock.sendMessage(remoteJid, {
-      react: { text: "⏳", key: message.key },
+      react: { text: "⏰", key: message.key },
     });
 
-    // Link pendek (vm.tiktok.com dll) diikuti redirect-nya dulu,
-    // karena API hanya menerima link www.tiktok.com
-    const validLink = await resolveTiktokUrl(content);
+    const validLink = await resolveTiktokUrl(content.trim()).catch(() => content.trim());
+    const res = await fetch(`https://www.tikwm.com/api/?url=${encodeURIComponent(validLink)}`);
+    const json = await res.json();
 
-    // Inisialisasi API dengan APIKEY dari config
-    const api = new ApiAutoresbot(config.APIKEY);
-
-    // Memanggil API untuk mengunduh audio
-    const response = await api.get("/api/downloader/tiktok-slide", {
-      url: validLink,
-    });
-
-    // Validasi respons
-    if (!response || !response.data || response.data.length === 0) {
-      throw new Error("Tidak ada gambar yang ditemukan pada URL tersebut.");
+    if (json?.code !== 0 || !json?.data) {
+      throw new Error("Data TikTok tidak ditemukan.");
     }
 
-    // Kirim gambar sesuai limit
-    const imagesToSend = response.data.slice(0, limit);
-    for (const imageUrl of imagesToSend) {
-      await sock.sendMessage(remoteJid, {
-        image: { url: imageUrl },
-        caption: ``,
-      });
+    const images = json.data.images;
+    if (Array.isArray(images) && images.length > 0) {
+      for (const imgUrl of images.slice(0, 10)) {
+        const buffer = await downloadToBuffer(imgUrl, "jpg");
+        await sock.sendMessage(remoteJid, { image: buffer }, { quoted: message });
+      }
+      return;
     }
+
+    // Fallback ke video jika bukan slide
+    if (json.data.play) {
+      const videoBuffer = await downloadToBuffer(json.data.play, "mp4");
+      await sock.sendMessage(
+        remoteJid,
+        { video: videoBuffer, caption: json.data.title || "" },
+        { quoted: message }
+      );
+      return;
+    }
+
+    throw new Error("Slide/video tidak ditemukan.");
   } catch (error) {
-    console.error("Kesalahan saat memproses perintah TikTok:", error);
-    logCustom("info", content, `ERROR-COMMAND-${command}.txt`);
+    console.error("Error tiktokslide:", error);
+    logCustom("info", content || "", `ERROR-COMMAND-${command}.txt`);
 
-    // Kirim pesan kesalahan yang lebih deskriptif
-    const errorMessage = `Maaf, terjadi kesalahan saat memproses permintaan Anda. Mohon coba lagi nanti.\n\n*Detail Kesalahan:* ${
-      error.message || "Kesalahan tidak diketahui"
-    }`;
-    await sendMessageWithQuote(sock, remoteJid, message, errorMessage);
+    await sendMessageWithQuote(
+      sock,
+      remoteJid,
+      message,
+      `Maaf, terjadi kesalahan saat memproses slide TikTok.\n\n*Detail:* ${error.message}`
+    );
   }
 }
 
 export default {
   handle,
-  Commands: ["ttslide", "tiktokslide"], // Perintah yang didukung
+  Commands: ["ttslide", "tiktokslide"],
   OnlyPremium: false,
   OnlyOwner: false,
-  limitDeduction: 1, // Jumlah limit yang akan dikurangi
+  limitDeduction: 1,
 };

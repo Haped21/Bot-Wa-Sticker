@@ -1,59 +1,60 @@
-import ApiAutoresbotModule from 'api-autoresbot';
-const ApiAutoresbot = ApiAutoresbotModule.default || ApiAutoresbotModule;
-
-import config from '../../config.js';
-import { logCustom } from '../../lib/logger.js';
+import fetch from "node-fetch";
+import { logCustom } from "../../lib/logger.js";
 
 async function handle(sock, messageInfo) {
   const { remoteJid, message, prefix, command, content } = messageInfo;
 
   try {
-    // Mengirim reaksi loading
     await sock.sendMessage(remoteJid, {
-      react: { text: '⏰', key: message.key },
+      react: { text: "⏰", key: message.key },
     });
 
-    const api = new ApiAutoresbot(config.APIKEY);
+    const res = await fetch("https://doa-doa-islami-api.vercel.app/api");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-    // Memanggil API berdasarkan konten
-    const endpoint = content ? '/api/doa' : '/api/doa/random';
-    const params = content ? { q: content } : {};
-    const response = await api.get(endpoint, params);
+    const list = await res.json();
+    if (!Array.isArray(list) || list.length === 0) {
+      throw new Error("Data doa kosong");
+    }
 
-    // Validasi respons API
-    if (response?.data?.length) {
-      const doaInfo = response.data[0];
-      console.log(doaInfo);
-      const msgNiatSholat = `_*${doaInfo.doa}*_
+    let doaInfo;
+    if (content && content.trim()) {
+      const q = content.trim().toLowerCase();
+      doaInfo = list.find((d) => (d.doa || "").toLowerCase().includes(q));
+    } else {
+      doaInfo = list[Math.floor(Math.random() * list.length)];
+    }
 
-${doaInfo.ayat ? `_${doaInfo.ayat}_` : ''}
-${doaInfo.latin ? `_${doaInfo.latin}_` : ''}
+    if (doaInfo) {
+      const msgDoa = `_*${doaInfo.doa}*_
+
+${doaInfo.ayat ? `${doaInfo.ayat}\n` : ""}${doaInfo.latin ? `_${doaInfo.latin}_\n` : ""}
+*Artinya:*
 _${doaInfo.artinya}_`;
 
-      // Mengirim pesan dengan informasi doa
-      await sock.sendMessage(remoteJid, { text: msgNiatSholat }, { quoted: message });
+      await sock.sendMessage(remoteJid, { text: msgDoa }, { quoted: message });
     } else {
-      logCustom('info', content, `ERROR-COMMAND-${command}.txt`);
-      // Pesan jika tidak ada data yang ditemukan
       const notFoundMessage =
-        `_Doa *${content || 'yang Anda cari'}* tidak ditemukan._\n` +
+        `_Doa *${content}* tidak ditemukan._\n` +
         `_Coba gunakan kata kunci yang lebih spesifik atau pendek._\n\n` +
         `_Misalnya: *${prefix + command} tidur*._`;
       await sock.sendMessage(remoteJid, { text: notFoundMessage }, { quoted: message });
     }
   } catch (error) {
-    console.error('Error saat memanggil API doa:', error);
-    logCustom('info', content, `ERROR-COMMAND-${command}.txt`);
+    console.error("Error saat memanggil API doa:", error);
+    logCustom("info", content || "", `ERROR-COMMAND-${command}.txt`);
 
-    // Pesan kesalahan kepada pengguna
-    const errorMessage = `Maaf, terjadi kesalahan saat memproses permintaan Anda. Coba lagi nanti.\n\nDetail Kesalahan: ${error.message}`;
-    await sock.sendMessage(remoteJid, { text: errorMessage }, { quoted: message });
+    await sock.sendMessage(
+      remoteJid,
+      { text: `Maaf, terjadi kesalahan saat mengambil doa.\n\nDetail: ${error.message}` },
+      { quoted: message }
+    );
   }
 }
 
 export default {
   handle,
-  Commands: ['doa'],
+  Commands: ["doa"],
   OnlyPremium: false,
   OnlyOwner: false,
 };

@@ -1,60 +1,44 @@
-import ApiAutoresbotModule from "api-autoresbot";
-const ApiAutoresbot = ApiAutoresbotModule.default || ApiAutoresbotModule;
+import fetch from "node-fetch";
 
-import config from "../../config.js";
+const BOOKS = ["abu-daud", "bukhari", "muslim", "tirmidzi", "nasai", "ibnu-majah"];
 
 async function handle(sock, messageInfo) {
   const { remoteJid, message } = messageInfo;
 
   try {
-    // Mengirim reaksi loading
     await sock.sendMessage(remoteJid, {
       react: { text: "⏰", key: message.key },
     });
 
-    const api = new ApiAutoresbot(config.APIKEY);
+    const book = BOOKS[Math.floor(Math.random() * BOOKS.length)];
+    const randomNum = Math.floor(Math.random() * 100) + 1;
 
-    // Memanggil API hadits
-    const response = await api.get("/api/hadits");
+    const res = await fetch(`https://api.hadith.gading.dev/books/${book}/${randomNum}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-    // Validasi respons
-    if (
-      response?.data &&
-      response.data.judul &&
-      response.data.arab &&
-      response.data.indo
-    ) {
+    const json = await res.json();
+    const data = json?.data;
+    const contents = data?.contents;
+
+    if (contents && contents.arab && contents.id) {
       const dataHadist =
-        `📖 *${response.data.judul}*\n\n` +
-        `🔹 *Arab:*\n${response.data.arab}\n\n` +
-        `🔸 *Terjemahan:*\n${response.data.indo}`;
+        `📖 *${data.name} No. ${contents.number}*\n\n` +
+        `🔹 *Arab:*\n${contents.arab}\n\n` +
+        `🔸 *Terjemahan:*\n${contents.id}`;
 
-      // Mengirim data hadits ke pengguna
-      await sock.sendMessage(
-        remoteJid,
-        { text: dataHadist },
-        { quoted: message }
-      );
+      await sock.sendMessage(remoteJid, { text: dataHadist }, { quoted: message });
     } else {
-      console.warn("Respons API tidak sesuai:", response?.data);
-
-      // Pesan jika data kosong
-      const noDataMessage =
-        "Maaf, tidak ada data hadits yang tersedia saat ini. Coba lagi nanti.";
       await sock.sendMessage(
         remoteJid,
-        { text: noDataMessage },
+        { text: "Maaf, data hadits sedang tidak tersedia. Coba lagi nanti." },
         { quoted: message }
       );
     }
   } catch (error) {
     console.error("Error saat memanggil API hadits:", error);
-
-    // Pesan kesalahan kepada pengguna
-    const errorMessage = `Maaf, terjadi kesalahan saat memproses permintaan Anda. Coba lagi nanti.\n\nDetail Kesalahan: ${error.message}`;
     await sock.sendMessage(
       remoteJid,
-      { text: errorMessage },
+      { text: `Maaf, terjadi kesalahan saat mengambil hadits.\n\nDetail: ${error.message}` },
       { quoted: message }
     );
   }

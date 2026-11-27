@@ -1,16 +1,7 @@
-import ApiAutoresbotModule from "api-autoresbot";
-const ApiAutoresbot = ApiAutoresbotModule.default || ApiAutoresbotModule;
+import fetch from "node-fetch";
+import * as cheerio from "cheerio";
 
-import config from "../../config.js";
-const cleanHtml = (input) => input.replace(/<\/?[^>]+(>|$)/g, "");
-
-async function sendMessageWithQuote(
-  sock,
-  remoteJid,
-  message,
-  text,
-  options = {}
-) {
+async function sendMessageWithQuote(sock, remoteJid, message, text, options = {}) {
   await sock.sendMessage(remoteJid, { text }, { quoted: message, ...options });
 }
 
@@ -18,8 +9,7 @@ async function handle(sock, messageInfo) {
   const { remoteJid, message, content, prefix, command } = messageInfo;
 
   try {
-    // Validasi input
-    if (!content.trim() || content.trim() == "") {
+    if (!content || !content.trim()) {
       return sendMessageWithQuote(
         sock,
         remoteJid,
@@ -28,40 +18,54 @@ async function handle(sock, messageInfo) {
       );
     }
 
-    // Tampilkan reaksi "Loading"
     await sock.sendMessage(remoteJid, {
       react: { text: "⏰", key: message.key },
     });
 
-    // Inisialisasi API
-    const api = new ApiAutoresbot(config.APIKEY);
+    const kata = content.trim().toLowerCase();
+    const url = `https://kbbi.kemdikbud.go.id/entri/${encodeURIComponent(kata)}`;
+    const res = await fetch(url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+      },
+    });
 
-    // Memanggil API dengan parameter
-    const response = await api.get("/api/information/kbbi", { q: content });
-
-    // Menangani respons API
-    if (response.code === 200 && response.data) {
-      const { kata, keterangan } = response.data;
-      const bersih = cleanHtml(keterangan);
-      const kbbiData = `_*Kata:*_ ${kata}\n\n_*Arti:*_ ${bersih}`;
-
-      // Kirimkan text
-      await sendMessageWithQuote(sock, remoteJid, message, kbbiData);
-    } else {
-      // Menangani kasus jika respons tidak sesuai atau kosong
-      const errorMessage =
-        response?.message ||
-        "Maaf, tidak ada respons dari server. Silakan coba lagi nanti.";
-      await sendMessageWithQuote(sock, remoteJid, message, errorMessage);
+    if (!res.ok) {
+      throw new Error(`KBBI mengembalikan status ${res.status}`);
     }
+
+    const html = await res.text();
+    const $ = cheerio.load(html);
+
+    const hasilList = [];
+    $("ol li, ul.adjusted-par li").each((i, el) => {
+      const teks = $(el).text().replace(/\s+/g, " ").trim();
+      if (teks) hasilList.push(`${hasilList.length + 1}. ${teks}`);
+    });
+
+    if (hasilList.length === 0) {
+      return sendMessageWithQuote(
+        sock,
+        remoteJid,
+        message,
+        `⚠️ Kata *"${kata}"* tidak ditemukan di KBBI.`
+      );
+    }
+
+    const judul = $("h2").first().text().replace(/\s+/g, " ").trim() || kata;
+    const kbbiData = `_*Kata:*_ ${judul}\n\n_*Arti:*_\n${hasilList.slice(0, 10).join("\n")}`;
+
+    await sendMessageWithQuote(sock, remoteJid, message, kbbiData);
   } catch (error) {
-    // Menangani kesalahan dan mengirim pesan ke pengguna
-    const errorMessage = `Maaf, terjadi kesalahan saat memproses permintaan Anda. Mohon coba lagi nanti.\n\nDetail Error: ${
-      error.message || error
-    }`;
-    await sendMessageWithQuote(sock, remoteJid, message, errorMessage);
+    await sendMessageWithQuote(
+      sock,
+      remoteJid,
+      message,
+      `Maaf, terjadi kesalahan saat mencari di KBBI.\n\nDetail: ${error.message}`
+    );
   }
 }
+
 export default {
   handle,
   Commands: ["kbbi"],

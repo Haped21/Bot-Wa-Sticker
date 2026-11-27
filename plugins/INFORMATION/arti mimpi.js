@@ -1,57 +1,71 @@
-import ApiAutoresbotModule from "api-autoresbot";
-const ApiAutoresbot = ApiAutoresbotModule.default || ApiAutoresbotModule;
-
-import config from "../../config.js";
+import fetch from "node-fetch";
+import * as cheerio from "cheerio";
 
 async function handle(sock, messageInfo) {
   const { remoteJid, message, prefix, command, content } = messageInfo;
 
   try {
-    if (!content.trim()) {
+    if (!content || !content.trim()) {
       return await sock.sendMessage(
         remoteJid,
         {
-          text: `_⚠️ Format Penggunaan:_ \n\n_💬 Contoh:_ _*${
-            prefix + command
-          } hantu*_`,
+          text: `_⚠️ Format Penggunaan:_ \n\n_💬 Contoh:_ _*${prefix + command} hantu*_`,
         },
         { quoted: message }
       );
     }
 
-    // Loading
     await sock.sendMessage(remoteJid, {
       react: { text: "⏰", key: message.key },
     });
 
-    const api = new ApiAutoresbot(config.APIKEY);
-
-    // Memanggil API dengan penanganan kesalahan dan pengecekan respons
-    const response = await api.get("/api/primbon/tafsirmimpi", {
-      text: content,
+    const url = `https://www.primbon.com/arti_mimpi.php?mimpi=${encodeURIComponent(content.trim())}&submit=+Submit+`;
+    const res = await fetch(url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+      },
     });
 
-    if (response && response.data) {
-      // Mengirim pesan jika data dari respons tersedia
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const html = await res.text();
+    const $ = cheerio.load(html);
+
+    let hasil = "";
+    $("#body").each((_, el) => {
+      const text = $(el).text();
+      if (text.includes("Tafsir Mimpi")) {
+        hasil = text;
+      }
+    });
+
+    if (!hasil) {
+      hasil = $("div#body").text() || "";
+    }
+
+    const cleaned = hasil
+      .replace(/Hasil pencarian.*?:/gi, "")
+      .replace(/\[.*?\]/g, "")
+      .replace(/\s+\n/g, "\n")
+      .trim();
+
+    if (cleaned && !cleaned.toLowerCase().includes("tidak ditemukan")) {
       await sock.sendMessage(
         remoteJid,
-        { text: response.data },
+        { text: `🌙 *Arti Mimpi "${content.trim()}"*\n\n${cleaned.slice(0, 1500)}` },
         { quoted: message }
       );
     } else {
-      // Mengirim pesan default jika respons data kosong atau tidak ada
       await sock.sendMessage(
         remoteJid,
-        { text: "Maaf, tidak ada respons dari server." },
+        { text: `⚠️ Arti mimpi tentang *"${content.trim()}"* tidak ditemukan.` },
         { quoted: message }
       );
     }
   } catch (error) {
-    // Memberi tahu pengguna jika ada kesalahan
     await sock.sendMessage(
       remoteJid,
       {
-        text: `Maaf, terjadi kesalahan saat memproses permintaan Anda. Coba lagi nanti.\n\n${error}`,
+        text: `Maaf, terjadi kesalahan saat memproses permintaan Anda.\n\nDetail: ${error.message}`,
       },
       { quoted: message }
     );

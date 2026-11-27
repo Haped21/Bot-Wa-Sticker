@@ -1,92 +1,89 @@
-import ApiAutoresbotModule from 'api-autoresbot';
-const ApiAutoresbot = ApiAutoresbotModule.default || ApiAutoresbotModule;
+import ytdl from "@distube/ytdl-core";
+import ytSearch from "yt-search";
+import { youtube } from "btch-downloader";
+import { logCustom } from "../../lib/logger.js";
+import { downloadToBuffer } from "../../lib/utils.js";
 
-import config from '../../config.js';
-import mess from '../../strings.js';
-import { logCustom } from '../../lib/logger.js';
-import { extractLink, downloadToBuffer } from '../../lib/utils.js';
-import { ambilMediaDenganRetry, pesanGagal } from '../../lib/ytdownloader.js';
-
-async function sendMessageWithQuote(sock, remoteJid, message, text) {
-  await sock.sendMessage(remoteJid, { text }, { quoted: message });
+async function streamToBuffer(stream) {
+  const chunks = [];
+  for await (const chunk of stream) {
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
 }
 
-async function sendReaction(sock, message, reaction) {
-  return sock.sendMessage(message.key.remoteJid, {
-    react: { text: reaction, key: message.key },
-  });
+async function getYoutubeVideoBuffer(url) {
+  try {
+    const info = await ytdl.getInfo(url);
+    const stream = ytdl.downloadFromInfo(info, {
+      filter: "audioandvideo",
+      quality: "lowest",
+    });
+    const buffer = await streamToBuffer(stream);
+    if (buffer.length > 0) {
+      return { buffer, title: info.videoDetails?.title || "YouTube Video" };
+    }
+  } catch {
+    // fallback ke btch-downloader
+  }
+
+  const btch = await youtube(url);
+  const videoUrl = btch?.mp4 || btch?.video;
+  if (!videoUrl) throw new Error("Video YouTube tidak dapat diunduh.");
+  const buffer = await downloadToBuffer(videoUrl, "mp4");
+  return { buffer, title: btch?.title || "YouTube Video" };
 }
 
 async function handle(sock, messageInfo) {
   const { remoteJid, message, content, prefix, command } = messageInfo;
 
-  const contohPakai = `_⚠️ Format Penggunaan:_ \n\n_💬 Contoh:_ _*${
-    prefix + command
-  } https://www.youtube.com/watch?v=xxxxx*_`;
-
   try {
     if (!content || !content.trim()) {
-      return sendMessageWithQuote(sock, remoteJid, message, contohPakai);
-    }
-
-    const validLink = extractLink(content);
-
-    // Dulu link yang tidak valid tetap dikirim ke API sebagai `null`, lalu
-    // gagal belasan kali sampai akhirnya user cuma dapat error teknis.
-    if (!validLink) {
-      await sendReaction(sock, message, '❗');
-      return sendMessageWithQuote(
-        sock,
+      return await sock.sendMessage(
         remoteJid,
-        message,
-        `⛔ _Link YouTube tidak ditemukan di pesan Anda._\n\n${contohPakai}`,
+        {
+          text: `_⚠️ Format Penggunaan:_ \n\n_💬 Contoh:_ _*${prefix + command} https://youtu.be/xxxx*_`,
+        },
+        { quoted: message }
       );
     }
 
-    await sendReaction(sock, message, '⏰');
+    await sock.sendMessage(remoteJid, {
+      react: { text: "⏰", key: message.key },
+    });
 
-    // Retry & pembacaan link ditangani helper bersama (lib/ytdownloader.js).
-    const api = new ApiAutoresbot(config.APIKEY);
-    const { url: url_media } = await ambilMediaDenganRetry(
-      api,
-      '/api/downloader/ytmp4',
-      { url: validLink },
-      { label: `ytmp4 ${validLink}` },
-    );
-
-    const videoBuffer = await downloadToBuffer(url_media, 'mp4');
-
-    if (!videoBuffer || videoBuffer.length === 0) {
-      throw new Error('File video gagal diunduh dari server downloader.');
+    let targetUrl = content.trim();
+    if (!ytdl.validateURL(targetUrl)) {
+      const search = await ytSearch(targetUrl);
+      if (!search.videos.length) throw new Error("Video tidak ditemukan.");
+      targetUrl = search.videos[0].url;
     }
+
+    const { buffer, title } = await getYoutubeVideoBuffer(targetUrl);
 
     await sock.sendMessage(
       remoteJid,
       {
-        video: videoBuffer,
-        caption: mess.general.success,
+        video: buffer,
+        mimetype: "video/mp4",
+        caption: title,
       },
-      { quoted: message },
+      { quoted: message }
     );
-
-    await sendReaction(sock, message, '✅');
   } catch (error) {
-    console.error('Error while handling command:', error);
-    logCustom('info', `${content} :: ${error?.message || error}`, `ERROR-COMMAND-${command}.txt`);
-
-    await sendReaction(sock, message, '❗').catch(() => {});
-    await sendMessageWithQuote(
-      sock,
+    console.error("Error ytmp4:", error);
+    logCustom("info", content || "", `ERROR-COMMAND-${command}.txt`);
+    await sock.sendMessage(
       remoteJid,
-      message,
-      pesanGagal('video', error, `${prefix}${command} ${(content || '').trim()}`),
+      { text: `Maaf, gagal mengunduh video YouTube.\n\n*Detail:* ${error.message}` },
+      { quoted: message }
     );
   }
 }
 
 export default {
   handle,
-  Commands: ['ytmp4'],
+  Commands: ["ytmp4"],
   OnlyPremium: false,
   OnlyOwner: false,
   limitDeduction: 1,
