@@ -98,10 +98,12 @@ if (major < 20) {
       await sinkronkanZapo({ autoUpdate: AUTO_UPDATE_ZAPO });
     } catch (error) {
       warning('Zapo', `Auto-update dilewati: ${error?.message || error}`);
-    }
+   }
 
-    const { start_app } = await import('./lib/startup.js');
-    await start_app();
+  await import('./lib/freeApiBridge.js');
+
+  const { start_app } = await import('./lib/startup.js');
+  await start_app();
 
     try {
       const { pantauVerifikasiZapo } = await import('./lib/zapoUpdater.js');
