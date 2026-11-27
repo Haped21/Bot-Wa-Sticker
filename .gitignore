@@ -1,0 +1,6 @@
+node_modules/
+session/
+tmp/
+logs/
+*.log
+local.config.js
