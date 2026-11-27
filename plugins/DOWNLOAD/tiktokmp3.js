@@ -1,11 +1,20 @@
 import fetch from "node-fetch";
 import { ttdl } from "btch-downloader";
 import { logCustom } from "../../lib/logger.js";
-import { downloadToBuffer } from "../../lib/utils.js";
 import { resolveTiktokUrl } from "../../lib/scrape/tiktok.js";
 
-async function sendMessageWithQuote(sock, remoteJid, message, text) {
-  await sock.sendMessage(remoteJid, { text }, { quoted: message });
+const BROWSER_HEADERS = {
+  "User-Agent":
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+  Accept: "application/json, text/plain, */*",
+};
+
+async function fetchBuffer(url) {
+  const res = await fetch(url, {
+    headers: { ...BROWSER_HEADERS, Referer: "https://www.tiktok.com/" },
+  });
+  if (!res.ok) throw new Error(`Gagal download audio (HTTP ${res.status})`);
+  return Buffer.from(await res.arrayBuffer());
 }
 
 async function handle(sock, messageInfo) {
@@ -13,20 +22,20 @@ async function handle(sock, messageInfo) {
 
   try {
     if (!content || !content.trim()) {
-      return sendMessageWithQuote(
-        sock,
+      return await sock.sendMessage(
         remoteJid,
-        message,
-        `_⚠️ Format Penggunaan:_ \n\n_💬 Contoh:_ _*${prefix + command} https://vt.tiktok.com/xxx*_`
+        {
+          text: `_⚠️ Format Penggunaan:_ \n\n_💬 Contoh:_ _*${prefix + command} https://vt.tiktok.com/xxx*_`,
+        },
+        { quoted: message }
       );
     }
 
     if (!/tiktok\.com/i.test(content)) {
-      return sendMessageWithQuote(
-        sock,
+      return await sock.sendMessage(
         remoteJid,
-        message,
-        "URL yang Anda masukkan tidak valid. Pastikan URL berasal dari TikTok."
+        { text: "URL yang Anda masukkan tidak valid. Pastikan URL berasal dari TikTok." },
+        { quoted: message }
       );
     }
 
@@ -38,13 +47,23 @@ async function handle(sock, messageInfo) {
 
     let audioUrl = null;
     try {
-      const res = await fetch(`https://www.tikwm.com/api/?url=${encodeURIComponent(validLink)}`);
+      const params = new URLSearchParams({ url: validLink, hd: "1" });
+      const res = await fetch("https://www.tikwm.com/api/", {
+        method: "POST",
+        headers: {
+          ...BROWSER_HEADERS,
+          "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+          Origin: "https://www.tikwm.com",
+          Referer: "https://www.tikwm.com/",
+        },
+        body: params.toString(),
+      });
       const json = await res.json();
       if (json?.code === 0 && json?.data?.music) {
         audioUrl = json.data.music;
       }
     } catch {
-      // ignore
+      // lanjut ke fallback
     }
 
     if (!audioUrl) {
@@ -56,7 +75,7 @@ async function handle(sock, messageInfo) {
       throw new Error("Audio TikTok tidak ditemukan.");
     }
 
-    const audioBuffer = await downloadToBuffer(audioUrl, "mp3");
+    const audioBuffer = await fetchBuffer(audioUrl);
 
     await sock.sendMessage(
       remoteJid,
@@ -70,11 +89,12 @@ async function handle(sock, messageInfo) {
     console.error("Error tiktokmp3:", error);
     logCustom("info", content || "", `ERROR-COMMAND-${command}.txt`);
 
-    await sendMessageWithQuote(
-      sock,
+    await sock.sendMessage(
       remoteJid,
-      message,
-      `Maaf, terjadi kesalahan saat mengunduh audio TikTok.\n\n*Detail:* ${error.message}`
+      {
+        text: `Maaf, terjadi kesalahan saat mengunduh audio TikTok.\n\n*Detail:* ${error.message}`,
+      },
+      { quoted: message }
     );
   }
 }
