@@ -111,13 +111,14 @@ async function handle(sock, messageInfo) {
       // Kirim pesan gambar + caption teks detail lagu
       if (imageUrl) {
         await sock.sendMessage(
-          remoteJid,
-          {
-            image: { url: imageUrl },
-            caption: captionText
-          },
-          { quoted: message }
-        );
+        remoteJid,
+        {
+          document: audioBuffer,
+          mimetype: 'audio/mpeg',
+          fileName: `${fullTitle}.mp3`,
+        },
+        { quoted: message },
+      );
       } else {
         await sendMessageWithQuote(sock, remoteJid, message, captionText);
       }

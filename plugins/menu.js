@@ -18,7 +18,7 @@ import { buatThumbnailJpeg } from '../lib/zapo/mediaProcessor.js';
    CONFIG
 ========================= */
 
-const GROUP_LINK = 'https://www.whatsapp.com/channel/0029VaDSRuf05MUekJbazP1D';
+const GROUP_LINK = 'COOmingsoon';
 
 const ENABLE_MENU_AUDIO = true;
 
