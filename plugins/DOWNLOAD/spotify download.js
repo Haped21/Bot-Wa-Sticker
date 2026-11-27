@@ -1,6 +1,7 @@
 import fetch from "node-fetch";
 import * as cheerio from "cheerio";
-import ytdl from "@distube/ytdl-core";
+import { Ytdl } from "@distube/ytdl-core";
+const ytdl = new Ytdl();
 import ytSearch from "yt-search";
 import { youtube } from "btch-downloader";
 import { logCustom } from "../../lib/logger.js";
@@ -57,8 +58,7 @@ async function handle(sock, messageInfo) {
 
     let audioBuffer;
     try {
-      const info = await ytdl.getInfo(video.url);
-      const stream = ytdl.downloadFromInfo(info, {
+      const stream = ytdl.download(video.url, {
         filter: "audioonly",
         quality: "highestaudio",
       });

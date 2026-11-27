@@ -1,4 +1,5 @@
-import ytdl from "@distube/ytdl-core";
+import { Ytdl, parseVideoId } from "@distube/ytdl-core";
+const ytdl = new Ytdl();
 import ytSearch from "yt-search";
 import { youtube } from "btch-downloader";
 import { logCustom } from "../../lib/logger.js";
@@ -15,7 +16,7 @@ async function streamToBuffer(stream) {
 async function getYoutubeVideoBuffer(url) {
   try {
     const info = await ytdl.getInfo(url);
-    const stream = ytdl.downloadFromInfo(info, {
+    const stream = ytdl.download(url, {
       filter: "audioandvideo",
       quality: "lowest",
     });
@@ -53,7 +54,13 @@ async function handle(sock, messageInfo) {
     });
 
     let targetUrl = content.trim();
-    if (!ytdl.validateURL(targetUrl)) {
+    let isValidYt = false;
+    try {
+      isValidYt = Boolean(parseVideoId(targetUrl));
+    } catch {
+      isValidYt = false;
+    }
+    if (!isValidYt) {
       const search = await ytSearch(targetUrl);
       if (!search.videos.length) throw new Error("Video tidak ditemukan.");
       targetUrl = search.videos[0].url;
