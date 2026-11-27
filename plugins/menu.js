@@ -126,7 +126,23 @@ _Ketik nama kategori untuk melihat isinya._
 _Contoh: *.menu ai* atau *.allmenu* untuk menampilkan semua menu_`;
 }
 
+// Kategori yang ditampilkan di .allmenu (tambah/hapus sesuai kebutuhan)
+const ALLOWED_CATEGORIES = [
+  'admin',
+  'berita',
+  'download',
+  'editor',
+  'games',
+  'information',
+  'islami',
+  'kerang ajaib',
+];
+
 function buildAllMenu(pushName, roleUser, date, menuData) {
+  const filteredKeys = Object.keys(menuData).filter((key) =>
+    ALLOWED_CATEGORIES.includes(key.toLowerCase()),
+  );
+
   return `
 ╭─────────────
 │ ᴺᵃᵐᵉ  : *${pushName || 'Unknown'}*
@@ -137,9 +153,7 @@ function buildAllMenu(pushName, roleUser, date, menuData) {
 
 ${readMore()}
 
-${Object.keys(menuData)
-  .map((key) => formatMenu(key, menuData[key]))
-  .join('\n\n')}`;
+${filteredKeys.map((key) => formatMenu(key, menuData[key])).join('\n\n')}`;
 }
 
 /* =========================
