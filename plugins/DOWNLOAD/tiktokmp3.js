@@ -1,20 +1,35 @@
 import fetch from "node-fetch";
-import { ttdl } from "btch-downloader";
+import axios from "axios";
 import { logCustom } from "../../lib/logger.js";
-import { resolveTiktokUrl } from "../../lib/scrape/tiktok.js";
+import { resolveTiktokUrl, downloadTiktok } from "../../lib/scrape/tiktok.js";
 
 const BROWSER_HEADERS = {
   "User-Agent":
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-  Accept: "application/json, text/plain, */*",
+  Accept: "*/*",
+  Referer: "https://www.tiktok.com/",
 };
 
 async function fetchBuffer(url) {
-  const res = await fetch(url, {
-    headers: { ...BROWSER_HEADERS, Referer: "https://www.tiktok.com/" },
+  try {
+    const res = await fetch(url, {
+      headers: BROWSER_HEADERS,
+      timeout: 30000,
+    });
+    if (res.ok) {
+      const arr = await res.arrayBuffer();
+      return Buffer.from(arr);
+    }
+  } catch {
+    // fallback ke axios
+  }
+
+  const ax = await axios.get(url, {
+    responseType: "arraybuffer",
+    headers: BROWSER_HEADERS,
+    timeout: 30000,
   });
-  if (!res.ok) throw new Error(`Gagal download audio (HTTP ${res.status})`);
-  return Buffer.from(await res.arrayBuffer());
+  return Buffer.from(ax.data);
 }
 
 async function handle(sock, messageInfo) {
@@ -43,39 +58,16 @@ async function handle(sock, messageInfo) {
       react: { text: "⏰", key: message.key },
     });
 
-    const validLink = await resolveTiktokUrl(content.trim()).catch(() => content.trim());
+    const rawUrl = content.trim();
+    const validLink = await resolveTiktokUrl(rawUrl).catch(() => rawUrl);
 
-    let audioUrl = null;
-    try {
-      const params = new URLSearchParams({ url: validLink, hd: "1" });
-      const res = await fetch("https://www.tikwm.com/api/", {
-        method: "POST",
-        headers: {
-          ...BROWSER_HEADERS,
-          "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-          Origin: "https://www.tikwm.com",
-          Referer: "https://www.tikwm.com/",
-        },
-        body: params.toString(),
-      });
-      const json = await res.json();
-      if (json?.code === 0 && json?.data?.music) {
-        audioUrl = json.data.music;
-      }
-    } catch {
-      // lanjut ke fallback
+    const result = await downloadTiktok(validLink);
+
+    if (!result?.audioUrl) {
+      throw new Error("Audio TikTok tidak ditemukan atau tidak tersedia.");
     }
 
-    if (!audioUrl) {
-      const btch = await ttdl(validLink);
-      audioUrl = btch?.audio?.[0] || btch?.audio;
-    }
-
-    if (!audioUrl) {
-      throw new Error("Audio TikTok tidak ditemukan.");
-    }
-
-    const audioBuffer = await fetchBuffer(audioUrl);
+    const audioBuffer = await fetchBuffer(result.audioUrl);
 
     await sock.sendMessage(
       remoteJid,

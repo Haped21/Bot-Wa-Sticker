@@ -1,19 +1,35 @@
 import fetch from "node-fetch";
+import axios from "axios";
 import { logCustom } from "../../lib/logger.js";
-import { resolveTiktokUrl } from "../../lib/scrape/tiktok.js";
+import { resolveTiktokUrl, downloadTiktok } from "../../lib/scrape/tiktok.js";
 
 const BROWSER_HEADERS = {
   "User-Agent":
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-  Accept: "application/json, text/plain, */*",
+  Accept: "*/*",
+  Referer: "https://www.tiktok.com/",
 };
 
 async function fetchBuffer(url) {
-  const res = await fetch(url, {
-    headers: { ...BROWSER_HEADERS, Referer: "https://www.tiktok.com/" },
+  try {
+    const res = await fetch(url, {
+      headers: BROWSER_HEADERS,
+      timeout: 30000,
+    });
+    if (res.ok) {
+      const arr = await res.arrayBuffer();
+      return Buffer.from(arr);
+    }
+  } catch {
+    // fallback ke axios
+  }
+
+  const ax = await axios.get(url, {
+    responseType: "arraybuffer",
+    headers: BROWSER_HEADERS,
+    timeout: 30000,
   });
-  if (!res.ok) throw new Error(`Gagal download media (HTTP ${res.status})`);
-  return Buffer.from(await res.arrayBuffer());
+  return Buffer.from(ax.data);
 }
 
 async function handle(sock, messageInfo) {
@@ -42,38 +58,32 @@ async function handle(sock, messageInfo) {
       react: { text: "⏰", key: message.key },
     });
 
-    const validLink = await resolveTiktokUrl(content.trim()).catch(() => content.trim());
-    const params = new URLSearchParams({ url: validLink, hd: "1" });
-    const res = await fetch("https://www.tikwm.com/api/", {
-      method: "POST",
-      headers: {
-        ...BROWSER_HEADERS,
-        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-        Origin: "https://www.tikwm.com",
-        Referer: "https://www.tikwm.com/",
-      },
-      body: params.toString(),
-    });
-    const json = await res.json();
+    const rawUrl = content.trim();
+    const validLink = await resolveTiktokUrl(rawUrl).catch(() => rawUrl);
 
-    if (json?.code !== 0 || !json?.data) {
-      throw new Error("Data TikTok tidak ditemukan.");
-    }
+    const result = await downloadTiktok(validLink);
 
-    const images = json.data.images;
+    const images = result.images;
     if (Array.isArray(images) && images.length > 0) {
-      for (const imgUrl of images.slice(0, 10)) {
-        const buffer = await fetchBuffer(imgUrl);
-        await sock.sendMessage(remoteJid, { image: buffer }, { quoted: message });
+      for (let i = 0; i < Math.min(images.length, 10); i++) {
+        const buffer = await fetchBuffer(images[i]);
+        await sock.sendMessage(
+          remoteJid,
+          {
+            image: buffer,
+            caption: i === 0 ? result.title || "" : undefined,
+          },
+          { quoted: message }
+        );
       }
       return;
     }
 
-    if (json.data.play) {
-      const videoBuffer = await fetchBuffer(json.data.play);
+    if (result.videoUrl) {
+      const videoBuffer = await fetchBuffer(result.videoUrl);
       await sock.sendMessage(
         remoteJid,
-        { video: videoBuffer, caption: json.data.title || "" },
+        { video: videoBuffer, caption: result.title || "TikTok Video" },
         { quoted: message }
       );
       return;
